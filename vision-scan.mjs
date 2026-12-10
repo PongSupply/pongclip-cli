@@ -15,7 +15,7 @@ export async function scanVideo(file,video,duration,mode,padding,court,detailed=
   if(!court){
     const thumb=thumbnailSize(w,h);
     const samples=sampleTimes(duration).map(t=>{
-      const decoded=spawnSync('ffmpeg',['-v','error','-nostdin','-ss',String(t),'-i',file,'-map','0:v:0','-frames:v','1','-vf','scale='+thumb.width+':'+thumb.height,'-pix_fmt','rgba','-f','rawvideo','pipe:1'],{maxBuffer:2*1024*1024});
+      const decoded=spawnSync('ffmpeg',['-v','error','-nostdin','-ss',String(t),'-protocol_whitelist','file','-i',file,'-map','0:v:0','-frames:v','1','-vf','scale='+thumb.width+':'+thumb.height,'-pix_fmt','rgba','-f','rawvideo','pipe:1'],{maxBuffer:2*1024*1024});
       return decoded.status===0&&decoded.stdout.length===thumb.width*thumb.height*4 ? tabletopCandidate(decoded.stdout,thumb.width,thumb.height) : null;
     });
     table=stableTable(samples);
@@ -32,7 +32,7 @@ export async function scanVideo(file,video,duration,mode,padding,court,detailed=
   async function scan(start,end,stride,measureMotion=false){
     const tracker=new RallyTracker(mode,transform);
     const filter="fps=25:start_time=0,select='lt(mod(n,"+stride+"),3)',crop="+crop+',scale='+WIDTH+':'+HEIGHT+':force_original_aspect_ratio=decrease,pad='+WIDTH+':'+HEIGHT+':(ow-iw)/2:(oh-ih)/2';
-    const child=spawn('ffmpeg',['-v','error','-nostdin','-ss',String(start),'-t',String(end-start),'-i',file,'-map','0:v:0','-an','-vf',filter,'-fps_mode','passthrough','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],{stdio:['ignore','pipe','inherit']});
+    const child=spawn('ffmpeg',['-v','error','-nostdin','-ss',String(start),'-t',String(end-start),'-protocol_whitelist','file','-i',file,'-map','0:v:0','-an','-vf',filter,'-fps_mode','passthrough','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],{stdio:['ignore','pipe','inherit']});
     const finished=new Promise(resolve=>{child.once('error',()=>resolve(-1));child.once('close',resolve);});
     let frame=0,used=0;
     try{

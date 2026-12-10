@@ -1,0 +1,19 @@
+name: Smoke tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: node tests/point-phases.mjs && node tests/audio-levels.mjs
+      - name: Clip a local video and verify the export
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+          ffmpeg -v error -f lavfi -i color=s=160x90:r=24:d=4 -f lavfi -i "aevalsrc='if(lt(mod(t,0.5),0.02),sin(2*PI*2400*t),0)':s=48000:d=4" -c:v libx264 -c:a aac /tmp/match.mp4
+          node pongclip.mjs /tmp/match.mp4 /tmp/clips --quality=720
+          ffprobe -v error -show_entries format=duration /tmp/clips/match-mp4-720-rallies.mp4

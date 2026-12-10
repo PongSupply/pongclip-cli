@@ -22,15 +22,21 @@ function tool(exe,args) {
   return p.stdout;
 }
 async function audioRanges(file,duration){
-  const args=['-v','error','-nostdin','-i',file,'-map','0:a:0','-af','pan=mono|c0=c0,aresample=48000:async=1:first_pts=0','-f','f32le','pipe:1'];
+  const args=['-v','error','-nostdin','-protocol_whitelist','file','-i',file,'-map','0:a:0','-af','pan=mono|c0=c0,aresample=48000:async=1:first_pts=0','-f','f32le','pipe:1'];
   const p=spawn('ffmpeg',args,{stdio:['ignore','pipe','inherit']});
   const done=new Promise((resolve,reject)=>{p.on('error',reject);p.on('close',resolve);});
   let count=0, tail=Buffer.alloc(0);
-  const meter=new ImpactEnvelope(48000);
-  for await(const chunk of p.stdout){
-    const bytes=Buffer.concat([tail,chunk]), length=bytes.length-bytes.length%4;
-    const data=new Float32Array(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+length));
-    meter.push(data,count/48000);count+=data.length;tail=bytes.subarray(length);
+  const meter=new ImpactEnvelope(48000,duration);
+  try {
+    for await(const chunk of p.stdout){
+      const bytes=Buffer.concat([tail,chunk]), length=bytes.length-bytes.length%4;
+      const data=new Float32Array(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+length));
+      meter.push(data,count/48000);count+=data.length;tail=bytes.subarray(length);
+    }
+  } catch (error) {
+    p.kill();
+    await done.catch(() => {});
+    throw error;
   }
   if(await done!==0)throw Error('Audio decoding failed.');
   return detect(meter.levels,duration,mode,padding);
@@ -43,9 +49,10 @@ async function processMatch(file,outDir){
     try{await stat(base+'.webm');console.log('Keeping existing',base+'.webm');return;}catch(e){if(e.code!=='ENOENT')throw e;}
   }
   try{await stat(output);console.log('Keeping existing',output);return;}catch(e){if(e.code!=='ENOENT')throw e;}
-  const info=JSON.parse(tool('ffprobe',['-v','error','-show_entries','format=duration:stream=codec_type,width,height,avg_frame_rate:stream_side_data=rotation','-of','json',file]));
+  const info=JSON.parse(tool('ffprobe',['-v','error','-show_entries','format=duration:stream=codec_type,width,height,avg_frame_rate:stream_side_data=rotation','-of','json','-protocol_whitelist','file',file]));
   if(!info.streams.some(s=>s.codec_type==='video')||(!vision&&!info.streams.some(s=>s.codec_type==='audio')))throw Error('A video track is required. For silent videos, use --vision.');
   const duration=Number(info.format.duration);
+  if(!Number.isFinite(duration)||duration<=0)throw Error('Invalid media duration.');
   const video=info.streams.find(s=>s.codec_type==='video');
   const ranges=vision?await (await import('./vision-scan.mjs')).scanVideo(file,video,duration,mode,padding,courtArg?court:null,args.includes('--detailed')):await audioRanges(file,duration);
   if(!ranges.length){console.log('No rallies detected:',file);return;}
@@ -70,12 +77,12 @@ async function processMatch(file,outDir){
     const lines=[];
     for(const [i,{start,end}] of ranges.entries()){
       const name='clip-'+i+'.mp4';
-      tool('ffmpeg',['-v','error','-nostdin','-ss',String(start),'-i',file,'-t',String(end-start),'-map','0:v:0','-map','0:a:0?','-c:v','libx264','-preset','veryfast','-crf',quality==='1080'?'18':quality==='720'?'23':'20','-c:a','aac',...options,path.join(temp,name)]);
+      tool('ffmpeg',['-v','error','-nostdin','-ss',String(start),'-protocol_whitelist','file','-i',file,'-t',String(end-start),'-map','0:v:0','-map','0:a:0?','-c:v','libx264','-preset','veryfast','-crf',quality==='1080'?'18':quality==='720'?'23':'20','-c:a','aac',...options,path.join(temp,name)]);
       lines.push("file '"+name+"'");
     }
     const list=path.join(temp,'clips.txt'),result=path.join(temp,'result.mp4');
     await writeFile(list,lines.join('\n'));
-    tool('ffmpeg',['-v','error','-nostdin','-f','concat','-safe','1','-i',list,'-c','copy','-movflags','+faststart',result]);
+    tool('ffmpeg',['-v','error','-nostdin','-f','concat','-safe','1','-protocol_whitelist','file','-i',list,'-c','copy','-movflags','+faststart',result]);
     await link(result,output);
     console.log(output,JSON.stringify(ranges));
   }finally{await rm(temp,{recursive:true,force:true});}
